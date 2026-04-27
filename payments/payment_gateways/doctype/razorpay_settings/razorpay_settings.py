@@ -221,6 +221,14 @@ class RazorpaySettings(Document):
 		create_payment_gateway("Razorpay")
 		call_hook_method("payment_gateway_enabled", gateway="Razorpay")
 		if not self.flags.ignore_mandatory:
+			# For list doctype: validate boutique uniqueness
+			if self.boutique:
+				existing = frappe.db.exists(
+					"Razorpay Settings",
+					{"boutique": self.boutique, "name": ["!=", self.name]}
+				)
+				if existing:
+					frappe.throw(_("Razorpay Settings already configured for boutique '{}'. One boutique can have only one Razorpay configuration.".format(self.boutique)))
 			self.validate_razorpay_credentails()
 
 	def validate_razorpay_credentails(self):
@@ -467,6 +475,129 @@ class RazorpaySettings(Document):
 			)
 
 		return settings
+	@staticmethod
+	def get_settings_for_boutique(boutique_name=None):
+		"""
+		Fetch Razorpay Settings for a specific boutique.
+		Falls back to 'Default' boutique if no specific boutique provided.
+		Raises error if boutique is specified but no mapping exists.
+		
+		Args:
+			boutique_name: Name of the boutique (optional for backwards compatibility)
+		
+		Returns:
+			RazorpaySettings document dict with api_key and api_secret
+		
+		Raises:
+			frappe.ValidationError if boutique is specified but no mapping exists
+		"""
+		
+		# Try to find settings for the specified boutique
+		if boutique_name:
+			try:
+				doc = frappe.get_doc("Razorpay Settings", boutique_name)
+				if not cint(doc.enabled):
+					frappe.throw(_("Razorpay Settings for boutique '{0}' is disabled.".format(boutique_name)))
+				return {
+					"api_key": doc.api_key,
+					"api_secret": doc.get_password(fieldname="api_secret", raise_exception=False),
+					"doc_name": doc.name,
+				}
+			except frappe.DoesNotExistError:
+				frappe.throw(_("Razorpay Settings not configured for boutique '{0}'.".format(boutique_name)))
+		
+		# Fallback to 'Default' boutique for backwards compatibility
+		try:
+			doc = frappe.get_doc("Razorpay Settings", "Default")
+			if not cint(doc.enabled):
+				frappe.throw(_("Razorpay Settings for default boutique is disabled."))
+			return {
+				"api_key": doc.api_key,
+				"api_secret": doc.get_password(fieldname="api_secret", raise_exception=False),
+				"doc_name": doc.name,
+			}
+		except frappe.DoesNotExistError:
+			frappe.throw(_("No Razorpay Settings configured. Please contact Administrator."))
+
+	def create_payment_link(
+		self,
+		amount_inr,
+		currency,
+		customer_name,
+		customer_contact,
+		customer_email,
+		description,
+		reference_doctype,
+		reference_docname,
+	):
+		"""
+		Create a Razorpay Payment Link via the /v1/payment_links API.
+
+		Args:
+			amount_inr (float): Amount in Indian Rupees.
+			currency (str): ISO currency code, e.g. "INR".
+			customer_name (str): Customer display name.
+			customer_contact (str): Customer mobile number (optional).
+			customer_email (str): Customer email address (optional).
+			description (str): Human-readable payment description.
+			reference_doctype (str): Source doctype name for audit trail.
+			reference_docname (str): Source document name for audit trail.
+
+		Returns:
+			dict: Full Razorpay API response containing at least 'id' and 'short_url'.
+		"""
+		if not self.client:
+			self.init_client()
+
+		expire_by = cint(
+			get_timestamp(
+				frappe.utils.add_to_date(
+					frappe.utils.now_datetime(),
+					hours=cint(self.link_expiry_hours or 24),
+				)
+			)
+		)
+
+		payload = {
+			"amount": cint(amount_inr * 100),  # INR to paise
+			"currency": currency or "INR",
+			"accept_partial": False,
+			"expire_by": expire_by,
+			"description": description or "",
+			"customer": {
+				"name": customer_name or "",
+				"contact": customer_contact or "",
+				"email": customer_email or "",
+			},
+			"notify": {
+				"sms": bool(customer_contact),
+				"email": bool(customer_email),
+			},
+			"reminder_enable": False,
+			"notes": {
+				"reference_doctype": reference_doctype or "",
+				"reference_docname": reference_docname or "",
+			},
+			"options": {
+				"checkout": {
+					"method": {
+						"netbanking": 1,
+						"card": 1,
+						"upi": 1,
+						"wallet": 0,
+						"emi": 0,
+					}
+				}
+			},
+		}
+
+		try:
+			response = self.client.payment_link.create(payload)
+		except Exception:
+			frappe.log_error(frappe.get_traceback(), "Razorpay Payment Link Creation Failed")
+			frappe.throw(_("Could not create Razorpay payment link. Please check the API credentials."))
+
+		return response
 
 	def cancel_subscription(self, subscription_id):
 		settings = self.get_settings({})
