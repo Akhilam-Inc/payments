@@ -7,6 +7,9 @@ app_description = "Payments app for frappe"
 app_email = "hello@frappe.io"
 app_license = "MIT"
 
+# Razorpay Settings links to Boutique (crm_application_plugin) and Account (erpnext).
+required_apps = ["erpnext", "crm_application_plugin"]
+
 # Includes in <head>
 # ------------------
 

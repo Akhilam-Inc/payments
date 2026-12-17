@@ -224,11 +224,14 @@ class RazorpaySettings(Document):
 			# For list doctype: validate boutique uniqueness
 			if self.boutique:
 				existing = frappe.db.exists(
-					"Razorpay Settings",
-					{"boutique": self.boutique, "name": ["!=", self.name]}
+					"Razorpay Settings", {"boutique": self.boutique, "name": ["!=", self.name]}
 				)
 				if existing:
-					frappe.throw(_("Razorpay Settings already configured for boutique '{}'. One boutique can have only one Razorpay configuration.".format(self.boutique)))
+					frappe.throw(
+						_(
+							"Razorpay Settings already configured for boutique '{0}'. One boutique can have only one Razorpay configuration."
+						).format(self.boutique)
+					)
 			self.validate_razorpay_credentails()
 
 	def validate_razorpay_credentails(self):
@@ -481,37 +484,38 @@ class RazorpaySettings(Document):
 			)
 
 		return settings
+
 	@staticmethod
 	def get_settings_for_boutique(boutique_name=None):
 		"""
 		Fetch Razorpay Settings for a specific boutique.
 		Falls back to 'Default' boutique if no specific boutique provided.
 		Raises error if boutique is specified but no mapping exists.
-		
+
 		Args:
-			boutique_name: Name of the boutique (optional for backwards compatibility)
-		
+		        boutique_name: Name of the boutique (optional for backwards compatibility)
+
 		Returns:
-			RazorpaySettings document dict with api_key and api_secret
-		
+		        RazorpaySettings document dict with api_key and api_secret
+
 		Raises:
-			frappe.ValidationError if boutique is specified but no mapping exists
+		        frappe.ValidationError if boutique is specified but no mapping exists
 		"""
-		
+
 		# Try to find settings for the specified boutique
 		if boutique_name:
 			try:
 				doc = frappe.get_doc("Razorpay Settings", boutique_name)
 				if not cint(doc.enabled):
-					frappe.throw(_("Razorpay Settings for boutique '{0}' is disabled.".format(boutique_name)))
+					frappe.throw(_("Razorpay Settings for boutique '{0}' is disabled.").format(boutique_name))
 				return {
 					"api_key": doc.api_key,
 					"api_secret": doc.get_password(fieldname="api_secret", raise_exception=False),
 					"doc_name": doc.name,
 				}
 			except frappe.DoesNotExistError:
-				frappe.throw(_("Razorpay Settings not configured for boutique '{0}'.".format(boutique_name)))
-		
+				frappe.throw(_("Razorpay Settings not configured for boutique '{0}'.").format(boutique_name))
+
 		# Fallback to 'Default' boutique for backwards compatibility
 		try:
 			doc = frappe.get_doc("Razorpay Settings", "Default")
@@ -540,19 +544,19 @@ class RazorpaySettings(Document):
 		Create a Razorpay Payment Link via the /v1/payment_links API.
 
 		Args:
-			amount_inr (float): Amount in Indian Rupees.
-			currency (str): ISO currency code, e.g. "INR".
-			customer_name (str): Customer display name.
-			customer_contact (str): Customer mobile number (optional).
-			customer_email (str): Customer email address (optional).
-			description (str): Human-readable payment description.
-			reference_doctype (str): Source doctype name for audit trail.
-			reference_docname (str): Source document name for audit trail.
+		        amount_inr (float): Amount in Indian Rupees.
+		        currency (str): ISO currency code, e.g. "INR".
+		        customer_name (str): Customer display name.
+		        customer_contact (str): Customer mobile number (optional).
+		        customer_email (str): Customer email address (optional).
+		        description (str): Human-readable payment description.
+		        reference_doctype (str): Source doctype name for audit trail.
+		        reference_docname (str): Source document name for audit trail.
 
 		Returns:
-			dict: Full Razorpay API response containing at least 'id' and 'short_url'.
+		        dict: Full Razorpay API response containing at least 'id' and 'short_url'.
 		"""
-		if not self.client:
+		if not getattr(self, "client", None):
 			self.init_client()
 
 		expire_by = cint(
@@ -646,7 +650,12 @@ def capture_payment(is_sandbox=False, sanbox_response=None):
 
 	Note: Attempting to capture a payment whose status is not authorized will produce an error.
 	"""
-	controller = frappe.get_doc("Razorpay Settings")
+	# Settings are kept per boutique, whose payment links Razorpay captures itself. Only a
+	# "Default" record can serve the standard checkout that this scheduled job is for.
+	if not frappe.db.exists("Razorpay Settings", "Default"):
+		return
+
+	controller = frappe.get_doc("Razorpay Settings", "Default")
 
 	for doc in frappe.get_all(
 		"Integration Request",
