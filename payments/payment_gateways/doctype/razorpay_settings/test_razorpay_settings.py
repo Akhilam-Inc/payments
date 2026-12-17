@@ -39,6 +39,26 @@ class TestBoutiqueSettings(FrappeTestCase):
 		get_doc.assert_called_once_with("Razorpay Settings", "Bandra")
 
 
+class TestCreatePaymentLink(FrappeTestCase):
+	def _payload(self, amount, hours=24):
+		settings = MagicMock(link_expiry_hours=hours)
+		with patch.object(razorpay_settings.time, "time", return_value=1_800_000_000):
+			RazorpaySettings.create_payment_link(
+				settings, amount, "INR", "Customer", "", "", "Test", "Sales Invoice", "SI-0001"
+			)
+		return settings.client.payment_link.create.call_args.args[0]
+
+	def test_amount_is_exact_in_paise(self):
+		"""CRITICAL: 19.99 * 100 is 1998.99... in floating point; the customer owes 1999."""
+		for amount, paise in ((19.99, 1999), (1234.56, 123456), (500000, 50000000)):
+			self.assertEqual(self._payload(amount)["amount"], paise)
+
+	def test_link_lasts_the_configured_hours(self):
+		"""Happy Path: expiry counts from now, not from midnight."""
+		self.assertEqual(self._payload(100, hours=2)["expire_by"], 1_800_000_000 + 2 * 3600)
+		self.assertEqual(self._payload(100, hours=0)["expire_by"], 1_800_000_000 + 24 * 3600)
+
+
 class TestCapturePayment(FrappeTestCase):
 	def test_job_is_a_no_op_without_a_default_record(self):
 		"""Edge Case: the scheduled job does not fail when only boutiques are configured."""

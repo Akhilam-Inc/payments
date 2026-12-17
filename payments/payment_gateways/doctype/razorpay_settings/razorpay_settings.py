@@ -62,6 +62,7 @@ For razorpay payment status is Authorized
 import hashlib
 import hmac
 import json
+import time
 from urllib.parse import urlencode
 
 import frappe
@@ -73,7 +74,7 @@ from frappe.integrations.utils import (
 	make_post_request,
 )
 from frappe.model.document import Document
-from frappe.utils import call_hook_method, cint, get_timestamp, get_url
+from frappe.utils import call_hook_method, cint, flt, get_timestamp, get_url
 
 from payments.utils import create_payment_gateway
 
@@ -559,17 +560,11 @@ class RazorpaySettings(Document):
 		if not getattr(self, "client", None):
 			self.init_client()
 
-		expire_by = cint(
-			get_timestamp(
-				frappe.utils.add_to_date(
-					frappe.utils.now_datetime(),
-					hours=cint(self.link_expiry_hours or 24),
-				)
-			)
-		)
+		# Not get_timestamp(): it drops the time of day, so links would expire at midnight.
+		expire_by = int(time.time()) + cint(self.link_expiry_hours or 24) * 3600
 
 		payload = {
-			"amount": cint(amount_inr * 100),  # INR to paise
+			"amount": round(flt(amount_inr) * 100),  # INR to paise; truncating loses a paisa on e.g. 19.99
 			"currency": currency or "INR",
 			"accept_partial": False,
 			"expire_by": expire_by,
